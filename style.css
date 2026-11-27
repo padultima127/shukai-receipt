@@ -527,6 +527,9 @@ button:disabled { opacity: .6; cursor: wait; }
 
 .consent-box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 13px; }
 .consent-box[hidden] { display: none; }
+.vis-box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 12px 0 4px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.vis-box[hidden] { display: none; }
+.vis-box legend { font-weight: 700; padding: 0 4px; }
 .consent-box p { margin: 0 0 4px; }
 
 .badge-warn { background: #fff1d6; color: #8a5300; border: 1px solid #f0c060; }

@@ -197,6 +197,12 @@
           <input id="reg-author" placeholder="例: 前歯ニキ" autocomplete="off">
         </div>
 
+        <fieldset class="vis-box" id="reg-visibility" hidden>
+          <legend>公開するか</legend>
+          <label class="check"><input type="radio" name="reg-vis" value="public" checked> 公開する<small class="muted">（管理者が確認したあと、編成検索に出ます）</small></label>
+          <label class="check"><input type="radio" name="reg-vis" value="private"> 自分だけ（公開しない）<small class="muted">（承認待ちに入らず、自分のレシート確認用に使えます。あとから公開を申請できます）</small></label>
+        </fieldset>
+
         <div class="row">
           <div id="reg-icon-consent-wrap" class="consent-box" hidden>
             <p>まだこのサイトにアイコン画像がないキャラがいます: <strong id="reg-icon-consent-list"></strong></p>

@@ -81,14 +81,15 @@
       return auth.signOut();
     },
     // 新規登録は必ず承認待ち。users/{uid}.lastSubmitAt と同時に書き込み、ルールで1分に1件に制限する
-    async submit(team) {
+    async submit(team, { private: priv = false } = {}) {
       const u = auth.currentUser ?? (await api.ensureUser());
       if (!u) throw Object.assign(new Error("ログインしてください"), { code: "unauthenticated" });
       const batch = fs.batch();
       const ref = fs.collection("teams").doc(team.id);
       batch.set(ref, {
         ...team,
-        status: "pending",
+        // 自分だけ（公開しない）は private。承認待ちに入らず、本人と管理者だけが読める
+        status: priv ? "private" : "pending",
         ownerUid: u.uid,
         ownerName: u.displayName || (u.isAnonymous ? "ゲスト" : "名無し"),
         createdAt: ts(),

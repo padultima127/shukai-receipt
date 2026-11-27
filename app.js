@@ -3778,6 +3778,7 @@ async function saveRegForm() {
   const verb = regEditingId ? "更新" : "登録";
   const editingShared = regEditingId && db.teams.find((t) => t.id === regEditingId)?.shared;
   let where = "local";
+  const regPrivate = document.querySelector('input[name="reg-vis"]:checked')?.value === "private";
   if (shared.mode === "firebase") {
     if (!shared.fb.user) {
       try {
@@ -3788,7 +3789,7 @@ async function saveRegForm() {
     }
     $("#reg-submit").disabled = true;
     try {
-      await shared.fb.submit({ ...toSharedTeam(team), ...(newDungeon ? { newDungeon: toSharedDungeon(newDungeon) } : {}) });
+      await shared.fb.submit({ ...toSharedTeam(team), ...(newDungeon ? { newDungeon: toSharedDungeon(newDungeon) } : {}) }, { private: regPrivate });
       where = "pending";
     } catch (e) {
       $("#reg-submit").disabled = false;
@@ -3800,7 +3801,9 @@ async function saveRegForm() {
     persist();
     clearRegForm();
     renderRegList();
-    return regMessage(`「${team.title}」を承認待ちで登録しました。管理者が確認して承認すると、他の人の編成検索にも表示されます。`, true);
+    return regMessage(regPrivate
+      ? `「${team.title}」を自分だけ（公開しない）で登録しました。下の一覧の「レシートを見る」から確認できます。`
+      : `「${team.title}」を承認待ちで登録しました。管理者が確認して承認すると、他の人の編成検索にも表示されます。下の一覧の「レシートを見る」からすぐ確認できます。`, true);
   } else if (shared.db && shared.canWrite !== false) {
     $("#reg-submit").disabled = true;
     try {
@@ -4041,9 +4044,10 @@ function updateRegMode() {
   const authBox = $("#reg-auth");
   if (shared.mode === "firebase") {
     const u = shared.fb.user;
-    el.textContent = "登録した編成は管理者の確認後に公開され、他の人の編成検索にも表示されます。ログインなしでも登録できます。";
+    el.textContent = "登録した編成は管理者の確認後に公開され、他の人の編成検索にも表示されます。「自分だけ」を選ぶと公開せずに、登録した直後から自分のレシートを確認できます。ログインなしでも登録できます。";
     el.className = "note";
     authBox.hidden = false;
+    $("#reg-visibility").hidden = false;
     authBox.innerHTML = u && !u.isAnonymous
       ? `<span class="muted">ログイン中: ${esc(u.displayName || u.email || "")}${shared.fb.isAdmin ? "（管理者）" : ""}</span> <button type="button" id="fb-signout">ログアウト</button>`
       : u
@@ -4068,6 +4072,8 @@ function loadIntoRegForm(id) {
   if (!t) return;
   clearRegForm();
   regEditingId = t.id;
+  const vis = document.querySelector(`input[name="reg-vis"][value="${t.status === "private" ? "private" : "public"}"]`);
+  if (vis) vis.checked = true;
   renderRegDungeons(t.dungeonId);
   $("#reg-title").value = t.title;
   const tt = teamTimes(t);
@@ -4121,24 +4127,29 @@ function renderRegList() {
         .map((t) => {
           const d = db.dungeons.find((x) => x.id === t.dungeonId);
           const icons = t.members.map((m) => iconHTML(monster(m.id))).join("");
-          const canEdit = !t.shared || (shared.mode === "firebase" ? t.status === "pending" && t.ownerUid === shared.fb.user?.uid : shared.canWrite !== false);
+          const canEdit = !t.shared || (shared.mode === "firebase" ? ["pending", "private"].includes(t.status) && t.ownerUid === shared.fb.user?.uid : shared.canWrite !== false);
           // 削除（取り下げ）は登録した本人ならいつでも（公開中・非公開でも）
           const canDelete = canEdit || (shared.mode === "firebase" && t.ownerUid === shared.fb.user?.uid);
           const badge = !t.shared
             ? `<span class="badge badge-local">このブラウザのみ</span>`
             : t.status === "pending"
               ? `<span class="badge badge-pending">承認待ち</span>`
+              : t.status === "private"
+                ? `<span class="badge badge-local">自分だけ</span>`
               : t.status === "rejected"
                 ? `<span class="badge badge-local">非公開</span>`
                 : t.status === "hidden"
                   ? `<span class="badge badge-local">非公開（自分で）</span>`
                   : `<span class="badge">公開中</span>`;
           const own = shared.mode === "firebase" && t.shared && t.ownerUid === shared.fb.user?.uid;
-          const toggle = own && t.status === "approved" ? `<button type="button" data-ownhide="${esc(t.id)}">一時的に非公開にする</button>` : own && t.status === "hidden" ? `<button type="button" class="primary" data-ownshow="${esc(t.id)}">公開に戻す</button>` : "";
+          const toggle = own && t.status === "approved" ? `<button type="button" data-ownhide="${esc(t.id)}">一時的に非公開にする</button>`
+            : own && t.status === "hidden" ? `<button type="button" class="primary" data-ownshow="${esc(t.id)}">公開に戻す</button>`
+            : own && t.status === "private" ? `<button type="button" data-ownrequest="${esc(t.id)}">公開を申請する</button>` : "";
+          const receipt = `<button type="button" class="primary" data-receipt="${esc(t.id)}">レシートを見る</button>`;
           const buttons = canEdit || canDelete
-            ? `<div class="row">${canEdit ? `<button type="button" data-edit="${esc(t.id)}">編集</button>` : ""}${toggle}
+            ? `<div class="row">${receipt}${canEdit ? `<button type="button" data-edit="${esc(t.id)}">編集</button>` : ""}${toggle}
                <button type="button" class="danger" data-del="${esc(t.id)}">${regDeleteArmed === t.id ? "もう一度押すと削除" : t.status === "approved" ? "取り下げ（削除）" : "削除"}</button></div>`
-            : "";
+            : `<div class="row">${receipt}</div>`;
           return `<li><div class="reg-icons">${icons}</div>
             <div class="reg-info"><strong>${badge}${esc(t.title)}</strong><span class="muted">${esc(d?.name ?? "")} ・ ${formatTime(t.timeSec)}</span></div>
             ${buttons}</li>`;
@@ -4544,6 +4555,21 @@ $("#reg-reset").addEventListener("click", () => {
 $("#reg-list").addEventListener("click", async (e) => {
   const edit = e.target.closest("[data-edit]");
   if (edit) return loadIntoRegForm(edit.dataset.edit);
+  // 自分だけの編成を、公開の申請（承認待ち）にする
+  const req = e.target.closest("[data-ownrequest]");
+  if (req) {
+    const id = req.dataset.ownrequest;
+    try {
+      await shared.fb.setStatus(id, "pending");
+      const t = db.teams.find((x) => x.id === id);
+      if (t) t.status = "pending";
+      renderRegList();
+      regMessage("公開を申請しました（承認待ち）。管理者が確認して承認すると、編成検索に表示されます。", true);
+    } catch {
+      regMessage("申請できませんでした。登録したときと同じアカウントでログインしているか確認してください。", false);
+    }
+    return;
+  }
   // 本人が公開中⇄非公開を切り替える
   const vis = e.target.closest("[data-ownhide], [data-ownshow]");
   if (vis) {
