@@ -186,8 +186,12 @@ const parseNo = (s) => {
 function lookupMonster(query) {
   const no = parseNo(query);
   if (no != null) return MDB.get(no) ?? null;
+  // 「名前 No.14447」（画像から読んだ時の形）は末尾の番号で引く
+  const tail = String(query).match(/(?:^|\s)No\.?\s*(\d{1,5})\s*$/i);
+  if (tail && MDB.has(Number(tail[1]))) return MDB.get(Number(tail[1]));
   const q = String(query).trim();
-  return MDB_ROWS.find((r) => r[1] === q) ?? null;
+  // 「&」と「＆」、空白などの違いは無視する
+  return MDB_ROWS.find((r) => r[1] === q) ?? MDB_ROWS.find((r) => norm(r[1]) === norm(q)) ?? null;
 }
 
 function searchMonsterDB(query, limit = 20) {
@@ -4752,7 +4756,7 @@ async function readPdcStepsText(file, data, onStep) {
   // 小さい画像は2倍にしてから読む（大きい画像は拡大すると崩れる）
   const src = bmp.width < 800 ? scaleCanvas(c, 2) : c;
   const { data: d2 } = await Tesseract.recognize(src, "jpn", { logger: (m) => m.status === "recognizing text" && onStep?.(Math.round(m.progress * 100)) });
-  // 絵文字（🟢🔴🟡🔵🟣🟠🪓 など）は文字として読めないので、色で見つけてその位置に差し込む
+  // 絵文字（🟢🔴🟡🔵🟣🟠🪓👊 など）は文字として読めないので、色で見つけてその位置に差し込む
   const blobs = findEmojiBlobs(src);
   const lines = blobs.length ? rebuildLinesWithEmoji(d2, blobs) : (d2.text ?? "").split("\n");
   return cleanSteps(lines);
@@ -4833,7 +4837,10 @@ function findEmojiBlobs(c) {
       }
     const grayish = gray / n > 0.3;
     let emoji;
-    if (round && !grayish) emoji = h < 15 || h >= 335 ? "🔴" : h < 45 ? "🟠" : h < 70 ? "🟡" : h < 170 ? "🟢" : h < 255 ? "🔵" : "🟣";
+    // 黄色い肌の手（👊✊👍）は🟠（色相34前後）と🟡（50前後）の間の色相40前後。横長なら👊、詰まっていれば✊
+    const fill = n / (bw * bh);
+    if (!grayish && h >= 37 && h < 46 && bw >= 8) emoji = bw > bh * 1.08 ? "👊" : fill > 0.8 ? "✊" : "👍";
+    else if (round && !grayish) emoji = h < 15 || h >= 335 ? "🔴" : h < 45 ? "🟠" : h < 70 ? "🟡" : h < 170 ? "🟢" : h < 255 ? "🔵" : "🟣";
     // 丸くない・灰色を伴う赤〜茶色の塊は斧（🪓）の一部とみなす（PDCの立ち回りでよく使われる）
     else if (h < 50 || h >= 330) emoji = "🪓";
     else continue;
@@ -4861,17 +4868,28 @@ function rebuildLinesWithEmoji(data, blobs) {
     const syms = (l.words ?? []).flatMap((w) => (w.symbols?.length ? w.symbols : [{ text: w.text, bbox: w.bbox }]).map((x) => ({ text: x.text, bbox: x.bbox, gap: w })));
     const cy0 = l.bbox.y0, cy1 = l.bbox.y1;
     const mine = blobs.filter((b, i) => !used.has(i) && (b.y0 + b.y1) / 2 >= cy0 - 4 && (b.y0 + b.y1) / 2 <= cy1 + 4 && used.add(i));
-    const keep = syms.filter((x) => /^[→>＞]$/.test(x.text) || !mine.some((b) => hit(x, b)));
+    // 絵文字の手前から始まる数字・英字（「ギムレット1👊」の1）は、枠が絵文字に掛かっていても残す
+    const before = (x, b) => /^[0-9A-Za-z]$/.test(x.text) && x.bbox.x0 < b.x0 - (b.x1 - b.x0) * 0.3;
+    const keep = syms.filter((x) => /^[→>＞]$/.test(x.text) || !mine.some((b) => hit(x, b) && !before(x, b)));
     const items = [...keep.map((x) => ({ x: x.bbox.x0, text: x.text })), ...mine.map((b) => ({ x: b.x0, text: b.emoji }))].sort((a, b) => a.x - b.x);
     return items.map((x) => x.text).join("");
   });
-  // 文字の行に入らなかった絵文字だけの行（🪓だけの行など）
+  // 文字の行に入らなかった絵文字だけの行（🪓だけの行など）も、上から順に並べる
   const rest = blobs.filter((b, i) => !used.has(i));
-  if (rest.length) {
-    const all = [...lines.map((t, i) => ({ y: data.lines[i].bbox.y0, t })), ...rest.map((b) => ({ y: b.y0, t: b.emoji }))].sort((a, b) => a.y - b.y);
-    return all.map((x) => x.t);
-  }
-  return lines;
+  const onlyEmoji = /^\p{Extended_Pictographic}+$/u;
+  const all = [
+    ...lines.map((t, i) => ({ y: data.lines[i].bbox.y0, y1: data.lines[i].bbox.y1, x1: data.lines[i].bbox.x1, t, emoji: onlyEmoji.test(t) })),
+    ...rest.map((b) => ({ y: b.y0, y1: b.y1, x1: b.x1, t: b.emoji, emoji: true })),
+  ].sort((a, b) => a.y - b.y);
+  // 前の行が右端まで来ていて、すぐ下にある絵文字だけの行は、折り返しで次の行に送られたものなので前の行の続きにする
+  const right = Math.max(0, ...data.lines.map((l) => l.bbox.x1));
+  const out = [];
+  all.forEach((x, i) => {
+    const prev = all[i - 1];
+    if (x.emoji && prev && !prev.emoji && prev.x1 > right * 0.9 && x.y - prev.y1 < (prev.y1 - prev.y) * 0.8) out[out.length - 1] += x.t;
+    else out.push(x.t);
+  });
+  return out;
 }
 // 立ち回りの文字の後処理（空白・矢印・よくある読み違い）
 function cleanSteps(lines) {
@@ -4881,7 +4899,9 @@ function cleanSteps(lines) {
     .filter(Boolean)
     .map((l) => l.replace(/ +/g, (sp, at, str) => (jp.test(str[at - 1] ?? "") || jp.test(str[at + sp.length] ?? "") ? "" : " ")))
     // 「→」が「っ」「う」と読まれやすい（行頭やキャラ名の後ろのひらがなは矢印とみなす）
-    .map((l) => l.replace(/^[っうぅ][3っうぅ]?(?=[\u30A0-\u30FF\u4E00-\u9FFF])/, "→").replace(/^3(?=[\u30A0-\u30FF\u4E00-\u9FFF])/, "→").replace(/(?<=[\u30A0-\u30FF\u4E00-\u9FFF)）])[っうぅ]{1,3}/g, "→"))
+    .map((l) => l.replace(/^[っうぅ][3っうぅ]?(?=[\u30A0-\u30FF\u4E00-\u9FFF])/, "→").replace(/^3(?=[\u30A0-\u30FF\u4E00-\u9FFF])/, "→").replace(/(?<=[\u30A0-\u30FF\u4E00-\u9FFF)）])[っうぅ]{1,4}/g, "→"))
+    // ひらがなの名前（まどか）や番号（ギムレット2）の後ろの「うっ」「っう」も矢印（「っ」を含む時だけ。「もう」などは残す）
+    .map((l) => l.replace(/(?<=[\u3041-\u3044\u3047-\u3062\u3065-\u30960-9０-９])(?=[っうぅつ]{0,3}[っつ])[っうぅつ]{1,4}(?=[\u30A0-\u30FF\u4E00-\u9FFFA-ZＡ-Ｚ\p{Extended_Pictographic}(（])/gu, "→"))
     // 名前・絵文字の間の「つ」「っ」（と「う」）は矢印の読み違い
     .map((l) => l.replace(/(?<=[\u30A0-\u30FF\u4E00-\u9FFF\p{Extended_Pictographic})）])[つっ]{1,2}(?=[\u30A0-\u30FF\u4E00-\u9FFF\p{Extended_Pictographic}(（])/gu, "→").replace(/(?<=[\u30A0-\u30FF\u4E00-\u9FFF\p{Extended_Pictographic}])う(?=[\u30A0-\u30FF\p{Extended_Pictographic}])/gu, "→"))
     .map((l) => l.replace(/→[つっう]+/g, "→"))
@@ -4915,7 +4935,8 @@ function parsePdcSteps(data) {
     .filter(Boolean)
     .map((l) => l.replace(/ +/g, (sp, at, str) => (jp.test(str[at - 1] ?? "") || jp.test(str[at + sp.length] ?? "") ? "" : " ")))
     // 「→」が「っ」「う」と読まれやすい（キャラ名の後ろに付くひらがなは矢印とみなす）
-    .map((l) => l.replace(/(?<=[\u30A0-\u30FF\u4E00-\u9FFF)）])[っうぅ]{1,3}/g, "→"))
+    .map((l) => l.replace(/(?<=[\u30A0-\u30FF\u4E00-\u9FFF)）])[っうぅ]{1,4}/g, "→"))
+    .map((l) => l.replace(/(?<=[\u3041-\u3044\u3047-\u3062\u3065-\u30960-9０-９])(?=[っうぅつ]{0,3}[っつ])[っうぅつ]{1,4}(?=[\u30A0-\u30FF\u4E00-\u9FFFA-ZＡ-Ｚ(（])/gu, "→"))
     .join("\n");
 }
 
