@@ -2150,10 +2150,10 @@ function resolveReceiptUses(t) {
     else if (!x.a) used = [x.b];
     // 変身前のキャラ（アリナ→ウィッシュミーメル など）は、裏の表記がなければ変身（本体）のスキル
     else if (c.part === "auto" && x.bUse === 0 && fam && fam !== x.bNo && MDB.get(fam)) used = [x.b];
-    else if (c.part === "base") used = x.phase === "assist" && x.charge >= aCT + bCT ? [x.a, x.b] : [x.b];
-    // 武器の番でも、武器のスキルターン分たまっていなければ武器は撃てないので本体（セッカ8Fなど）
-    // 裏と書いていない時は、本体が溜まっていれば本体（武器だけ溜まっている時だけ武器）
-    else if (x.phase === "assist") used = x.charge >= aCT + bCT ? [x.a, x.b] : x.charge >= bCT ? [x.b] : x.charge >= aCT ? [x.a] : [x.b];
+    else if (c.part === "base") used = [x.b];
+    // 1回の呼び出しは1回のスキル。武器を使うとスキルは溜め直しなので、武器と本体が同時に出ることはない
+    // 裏と書いていない時: 武器まで溜まっていれば武器、本体だけ溜まっていれば本体（セッカ8Fなど）
+    else if (x.phase === "assist") used = x.charge >= aCT + bCT ? [x.a] : x.charge >= bCT ? [x.b] : x.charge >= aCT ? [x.a] : [x.b];
     else used = [x.b];
     // 武器だけ使ったら、次は本体の番。本体を使ったら武器の番に戻る
     x.phase = used.length === 1 && used[0] === x.a ? "base" : x.a ? "assist" : "base";
@@ -2254,6 +2254,12 @@ function stepKeysOf(name) {
   const keys = new Set([n, parts.at(-1) ?? n, ...parts.filter((p) => p.length >= 2)]);
   // 漢字4文字の名前（服部平次・黒崎一護）は名字だけ・名前だけでも呼ばれる
   for (const p of parts) if (/^[\u4E00-\u9FFF]{4}$/.test(p)) keys.add(p.slice(0, 2)).add(p.slice(2));
+  // 漢字5文字（藍染惣右介）は名字の2文字、「鹿目まどか」のように漢字の名字＋かなの名前は、名前だけでも呼ばれる
+  for (const p of parts) {
+    if (/^[\u4E00-\u9FFF]{5}$/.test(p)) keys.add(p.slice(0, 2));
+    const g = p.match(/^[\u4E00-\u9FFF]{1,3}([\u3041-\u3096\u30A0-\u30FF]{2,})$/);
+    if (g) keys.add(g[1]);
+  }
   // 2人組の略し方（日向＆影山 → 日影、メニット＆チャオリン → メニチャオ）
   const duo = n.split("・").at(-1).split(/[＆&]/).map((h) => h.trim().split(/\s+/)[0]);
   if (duo.length === 2) {
@@ -2283,7 +2289,8 @@ function stepsToCalls(t) {
   const akeys = members.map((m) => {
     const an = String(m.assist ?? "").replace(/\s*No\.?\s*\d+.*$/, "");
     const tailNo = (an.split(/[・＆&\s]/).filter(Boolean).at(-1) ?? "").split("の").at(-1) ?? "";
-    return [...new Set([...stepKeysOf(an).filter((k) => k.length >= 3), ...(tailNo.length >= 2 && tailNo !== an ? [tailNo] : [])])];
+    const surname = an.split(/[・＆&\s]/).filter((x) => /^[\u4E00-\u9FFF]{4,5}$/.test(x)).map((x) => x.slice(0, 2));
+    return [...new Set([...stepKeysOf(an).filter((k) => k.length >= 3), ...surname, ...(tailNo.length >= 2 && tailNo !== an ? [tailNo] : [])])];
   });
   const matchMember = (text) => {
     let best = null;
@@ -2346,6 +2353,32 @@ function stepsToCalls(t) {
       const who = legend.get(mm[0]);
       if (who) found.push({ st: mm.index, en: mm.index + mm[0].length, mi: who.mi, assist: who.part === "assist", k: mm[0] });
     }
+    // どの呼び方にも当たらない区切り（「ラビルウ」）は、キャラ・武器の名前の文字を順に拾えるかで当てはめる（1体に決まる時だけ）
+    const big = (x) => x.replace(/[ァィゥェォッャュョ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 1)).replace(/[＆&・\s]/g, "");
+    const subseq = (k, name) => {
+      if (k[0] !== name[0]) return false;
+      let j = 0;
+      for (const ch of name) if (ch === k[j]) j++;
+      return j === k.length;
+    };
+    for (const seg of line.matchAll(/[^→⇒▶>、,，\s\p{Extended_Pictographic}()（）]+/gu)) {
+      const st = seg.index, en = st + seg[0].length;
+      if (found.some((f) => !(f.en <= st || f.st >= en))) continue;
+      const core = seg[0].replace(/^[LFＬＦ]+/, "").replace(/[裏表上下ABab12１２]+$/, "");
+      if (core.length < 3 || !/^[\u30A0-\u30FF\u4E00-\u9FFF]/.test(core)) continue;
+      const k = big(core);
+      const cands = [];
+      members.forEach((m, i) => {
+        const parts = [monster(m.id)?.name ?? "", String(m.assist ?? "").replace(/\s*No\.?\s*\d+.*$/, "")];
+        parts.forEach((nm, pi) => nm.split("・").forEach((x) => subseq(k, big(x.replace(/【[^】]*】/g, ""))) && cands.push({ mi: i, assist: pi === 1 })));
+      });
+      const uniq = [...new Set(cands.map((c) => `${c.mi}:${c.assist}`))];
+      const sameChara = new Set(cands.map((c) => `${monster(members[c.mi].id)?.no}:${c.assist ? members[c.mi].assist : ""}`));
+      if (cands.length && sameChara.size === 1) {
+        const at = st + seg[0].indexOf(core.slice(0, 1));
+        found.push({ st: at, en: at + core.length, mi: cands[0].mi, assist: cands[0].assist, k: uniq.length > 1 ? `~${k}` : core });
+      }
+    }
     // 長い名前を優先して、重ならないものだけ
     found.sort((a, b) => b.en - b.st - (a.en - a.st) || a.st - b.st);
     const taken = [];
@@ -2365,9 +2398,13 @@ function stepsToCalls(t) {
       let part = f.assist || /^\s*[（(]?(裏|上)(?![か手])/.test(after) ? "assist" : transform || /^\s*[（(]?(表|下)(?![か手])/.test(after) ? "base" : "auto";
       let mi = f.mi;
       const same = mkeys.map((ks, j) => (ks.includes(f.k) ? j : -1)).filter((j) => j >= 0);
-      if (!f.assist && same.length > 1) {
-        const sm = after.match(/^([ABab①②])/);
-        if (sm) mi = same[Math.min({ A: 0, "①": 0, B: 1, "②": 1 }[sm[1].toUpperCase()] ?? 0, same.length - 1)];
+      // 同じキャラが2体: 直前の「L」「F」、直後の「A/B」「①②」「1/2」で書き分ける
+      const lf = line.slice(Math.max(0, f.st - 1), f.st).toUpperCase().replace("Ｌ", "L").replace("Ｆ", "F");
+      const byRole = (lf === "L" || lf === "F") && same.find((j) => members[j].role === lf);
+      if (!f.assist && same.length > 1 && byRole != null && byRole !== false) mi = byRole;
+      else if (!f.assist && same.length > 1) {
+        const sm = after.match(/^([ABab①②12１２])(?![\dcCｃコ])/);
+        if (sm) mi = same[Math.min({ A: 0, "①": 0, 1: 0, "１": 0, B: 1, "②": 1, 2: 1, "２": 1 }[sm[1].toUpperCase()] ?? 0, same.length - 1)];
         else {
           const n = seenOrder[f.k] ?? 0;
           mi = same[n % same.length];
@@ -4859,10 +4896,12 @@ function findEmojiBlobs(c) {
 // 読み取った行の文字の並びに、見つけた絵文字を差し込む（絵文字の上に重なった読み違いの文字は1文字単位で捨てる）
 function rebuildLinesWithEmoji(data, blobs) {
   const used = new Set();
+  // 絵文字の上に重なった読み違いの文字だけ捨てる。文字の真ん中が絵文字の範囲に入っているものだけ
+  // （枠が少し掛かっているだけの「ダイアモス」の「ス」や「ギムレット」の「ト」は残す）
   const hit = (sym, b) => {
-    const pad = b.emoji === "🪓" ? (b.x1 - b.x0) * 0.5 : (b.x1 - b.x0) * 0.1;
-    const ox = Math.min(sym.bbox.x1, b.x1 + pad) - Math.max(sym.bbox.x0, b.x0 - pad);
-    return ox > (sym.bbox.x1 - sym.bbox.x0) * 0.4;
+    const pad = b.emoji === "🪓" ? (b.x1 - b.x0) * 0.35 : (b.x1 - b.x0) * 0.1;
+    const cx = (sym.bbox.x0 + sym.bbox.x1) / 2;
+    return cx >= b.x0 - pad && cx <= b.x1 + pad;
   };
   const lines = (data.lines ?? []).map((l) => {
     const syms = (l.words ?? []).flatMap((w) => (w.symbols?.length ? w.symbols : [{ text: w.text, bbox: w.bbox }]).map((x) => ({ text: x.text, bbox: x.bbox, gap: w })));
@@ -4883,20 +4922,29 @@ function rebuildLinesWithEmoji(data, blobs) {
   ].sort((a, b) => a.y - b.y);
   // 前の行が右端まで来ていて、すぐ下にある絵文字だけの行は、折り返しで次の行に送られたものなので前の行の続きにする
   const right = Math.max(0, ...data.lines.map((l) => l.bbox.x1));
+  // 行の間が大きくあいている所（階の区切りの空行）には空の行を入れる
+  const hs = data.lines.map((l) => l.bbox.y1 - l.bbox.y0).sort((a, b) => a - b);
+  const lineH = hs[hs.length >> 1] || 20;
   const out = [];
+  let bottom = null;
   all.forEach((x, i) => {
     const prev = all[i - 1];
-    if (x.emoji && prev && !prev.emoji && prev.x1 > right * 0.9 && x.y - prev.y1 < (prev.y1 - prev.y) * 0.8) out[out.length - 1] += x.t;
-    else out.push(x.t);
+    if (x.emoji && prev && !prev.emoji && prev.x1 > right * 0.9 && x.y - prev.y1 < (prev.y1 - prev.y) * 0.8) {
+      out[out.length - 1] += x.t;
+    } else {
+      if (bottom != null && x.y - bottom > lineH * 0.8 && out.length && out[out.length - 1] !== "") out.push("");
+      out.push(x.t);
+    }
+    if (x.t.trim()) bottom = Math.max(bottom ?? 0, x.y1);
   });
   return out;
 }
 // 立ち回りの文字の後処理（空白・矢印・よくある読み違い）
 function cleanSteps(lines) {
   const jp = /[^\x00-\x7F]/;
-  return lines
+  return addFloorHeaders(lines
     .map((l) => l.trim())
-    .filter(Boolean)
+    .filter((l, i, a) => l || (i > 0 && a[i - 1].trim()))
     .map((l) => l.replace(/ +/g, (sp, at, str) => (jp.test(str[at - 1] ?? "") || jp.test(str[at + sp.length] ?? "") ? "" : " ")))
     // 「→」が「っ」「う」と読まれやすい（行頭やキャラ名の後ろのひらがなは矢印とみなす）
     .map((l) => l.replace(/^[っうぅ][3っうぅ]?(?=[\u30A0-\u30FF\u4E00-\u9FFF])/, "→").replace(/^3(?=[\u30A0-\u30FF\u4E00-\u9FFF])/, "→").replace(/(?<=[\u30A0-\u30FF\u4E00-\u9FFF)）])[っうぅ]{1,4}/g, "→"))
@@ -4923,8 +4971,18 @@ function cleanSteps(lines) {
       }
       acc.push(l);
       return acc;
-    }, [])
-    .join("\n");
+    }, []));
+}
+// 「1F」などの見出しがないレシートで、空行で区切られたまとまりが階ごとに並んでいる時は、見出しを付ける
+// （矢印か絵文字を含むまとまりを手順の階とみなし、上から1F・2F…。含まないまとまりは注意書きとしてそのまま）
+function addFloorHeaders(lines) {
+  const text = lines.join("\n").replace(/\n{2,}/g, "\n\n").trim();
+  if (lines.some((l) => STEP_FLOOR.test(l))) return text.replace(/\n\n/g, "\n");
+  const groups = text.split("\n\n");
+  const isStep = (g) => /→|\p{Extended_Pictographic}/u.test(g);
+  if (groups.filter(isStep).length < 2) return text.replace(/\n\n/g, "\n");
+  let fl = 0;
+  return groups.map((g) => (isStep(g) ? `${++fl}F\n${g}` : g)).join("\n\n");
 }
 function parsePdcSteps(data) {
   const lines = (data.text ?? "").split("\n").map((l) => l.trim());
@@ -5493,7 +5551,10 @@ function receiptHTML(t) {
       return `<div class="rc-cell">${a ? iconHTML(a, { assist: true }) : `<span class="rc-none"></span>`}<span class="rc-arrow">${a ? "▼継承" : "&nbsp;"}</span>${mon ? iconHTML(mon) : `<span class="rc-none rc-none-b">自由</span>`}<span class="rc-plus">${m.build?.plus != null ? `+${m.build.plus}` : "&nbsp;"}</span></div>`;
     })
     .join("");
-  const notes = (t.steps ?? []).filter((x) => !/^\s*(\d+F|B\d+)\s*[:：]|全フロアの手順/.test(x)).map((x) => `・${esc(x)}`);
+  // サイトから登録した編成で「1F」などの見出しがあれば、手順は階ごとの表示に回し、注意書きは最初の見出しより前の行だけ
+  const firstFloor = t.userAdded ? (t.steps ?? []).findIndex((x) => STEP_FLOOR.test(x)) : -1;
+  const noteLines = firstFloor >= 0 ? t.steps.slice(0, firstFloor) : t.steps ?? [];
+  const notes = noteLines.filter((x) => !/^\s*(\d+F|B\d+)\s*[:：]|全フロアの手順/.test(x)).map((x) => `・${esc(x)}`);
   const noteHTML = notes.slice(0, 3).join("<br>") + (notes.length > 3 ? `<details class="rc-more"><summary>注意書きをもっと見る（${notes.length - 3}件）</summary>${notes.slice(3).join("<br>")}</details>` : "");
   const calls = t.receiptCalls ?? (t.userAdded ? stepsToCalls(t) : null);
   // スキル回しはアイコンで表示。武器（裏）のスキルは、キャラのアイコン＋「裏」か、武器のアイコンかを切り替えられる

@@ -157,6 +157,9 @@ button.danger { color: var(--ng); }
 .msg { font-size: .9rem; margin: 8px 0 0; }
 .msg.ok { color: var(--ok); }
 .msg.err { color: var(--ng); }
+/* 登録画面の結果は木目の上だと読みにくいので、明るい札にのせる */
+#reg-msg:not(:empty), #req-msg:not(:empty) { background: #fff6dc; color: #1f5c0a; font-weight: 700; padding: 10px 14px; border-radius: 10px; border: 2px solid #7fb33f; }
+#reg-msg.err:not(:empty), #req-msg.err:not(:empty) { color: #a3221a; border-color: #d0665c; }
 
 /* 結果の編成カード */
 .result {
