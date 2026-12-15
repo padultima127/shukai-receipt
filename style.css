@@ -531,6 +531,9 @@ button:disabled { opacity: .6; cursor: wait; }
 .consent-box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 13px; }
 .consent-box[hidden] { display: none; }
 .vis-box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 12px 0 4px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.sc-box { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; background: #fff6dc; color: #2b1d12; border-radius: 10px; padding: 10px 14px; font-size: .88rem; margin: 0 0 10px; }
+.sc-box a { font-weight: 700; }
+.sc-box small { flex-basis: 100%; color: #6b5a44; }
 .vis-box[hidden] { display: none; }
 .vis-box legend { font-weight: 700; padding: 0 4px; }
 .consent-box p { margin: 0 0 4px; }
