@@ -5399,6 +5399,19 @@ $("#req-form")?.addEventListener("submit", async (e) => {
   }
 });
 
+// iPhoneのショートカットから ?req=<ポストのリンク> で開かれた時は、依頼欄に入れておく（送信は本人が押す）
+{
+  const q = new URLSearchParams(location.search);
+  if (q.has("req") && !$("#req-card").hidden) {
+    $("#req-url").value = (q.get("req") ?? "").slice(0, 300);
+    document.querySelector('header .tab[data-tab="register"]')?.click();
+    setTimeout(() => $("#req-card").scrollIntoView({ block: "start" }), 50);
+    $("#req-msg").className = "msg ok";
+    $("#req-msg").textContent = "リンクを入れました。「依頼する」を押すと送れます。";
+    history.replaceState(null, "", location.pathname);
+  }
+}
+
 // ---------- 感想・要望 ----------
 // Firebase が使える時だけ（claude.ai 版などでは非表示）
 $("#feedback").hidden = !window.PAD_FIREBASE;
