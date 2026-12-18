@@ -502,7 +502,7 @@ def main():
             endurance_numbers(m.get("skill"), skills),
             (m.get("overLimitParam") or {}).get("hp") or (m.get("maxParam") or {}).get("hp") or 0,
             f"{sum(3000 if a == 1 else -2500 if a == 65 else 0 for a in awakens)}:{awakens.count(46)}",
-            leader_numbers(leaders.get(str(m.get("leaderSkill")))) if m.get("leaderSkill", 1) > 1 else "",
+            leader_numbers(leaders.get(str(m.get("leaderSkill")))) if (m.get("leaderSkill") or 1) > 1 else "",
             # 「【◯ターン後に発動】」の◯（遅れて発動するスキル。なければ0）
             delayed_activation(m.get("skill"), skills),
             effect_durations(m.get("skill"), skills),
@@ -518,7 +518,7 @@ def main():
             attr_changes(m.get("skill"), skills),
             evolve_stages(m.get("skill"), skills),
             # リーダーで潜入した時のドロップ倍率（タマゴ・部位破壊素材・ランク経験値・コイン）
-            drop_bonus(leaders.get(str(m.get("leaderSkill")))) if m.get("leaderSkill", 1) > 1 else "",
+            drop_bonus(leaders.get(str(m.get("leaderSkill")))) if (m.get("leaderSkill") or 1) > 1 else "",
             # 第3属性（LSの「◯属性のHP◯倍」は主・副・第3のどれかが合えば掛かる）
             ATTR.get(attrs[2] if len(attrs) > 2 else None, ""),
         ])
